@@ -6,3 +6,7 @@ anthropic>=0.18.0
 
 # Tool definitions / configs
 pyyaml>=6.0
+
+# Dataset download (download_data.py)
+huggingface_hub>=0.23.0
+pyarrow>=14.0.0

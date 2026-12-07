@@ -1,23 +1,25 @@
 # ToolMaze
 
-This project is from the paper "[When Tools Fail: Benchmarking Dynamic Replanning and Anomaly Recovery in LLM Agents
-](https://arxiv.org/abs/2606.05806)". 
+This project is from the paper "[When Tools Fail: Benchmarking Dynamic Replanning and Anomaly Recovery in LLM Agents](https://arxiv.org/abs/2606.05806)".
 Evaluation framework for testing LLM agents on C1/C2/C3/C4 tool-use tasks
 under P0–P4 perturbation modes. The framework runs an agent inside a
 sandboxed tool runtime, intercepts tool calls to inject perturbations, and
 scores the result with a complexity-aware judge.
+
+- **Paper:** [arXiv:2606.05806](https://arxiv.org/abs/2606.05806)
+- **Dataset:** [dongsheng/ToolMaze](https://huggingface.co/datasets/dongsheng/ToolMaze) on Hugging Face (browsable in the Dataset Viewer)
 
 ## Project Layout
 
 ```
 ToolMaze/
 ├── toolmaze/              # Core runtime (ExecutionContext, ToolExecutor, ...)
-├── tools/                 # Tool plugins (273 plugins) and YAML definitions
+├── tools/                 # 270 tools: plugins and YAML definitions
 │   ├── definitions/       # Tool spec YAMLs (Source / Processor / Action)
 │   └── plugins/           # Executable plugin modules
-├── data/
+├── data/                  # Created by download_data.py
 │   ├── perturbed_tasks/   # Task JSONs grouped by complexity (c1..c4)
-|   ├── tasks/             # Task JSONs generated from templates
+│   ├── tasks/             # Task JSONs generated from templates
 │   └── templates/         # DAG templates used by the judge
 ├── evaluation/
 │   ├── core/              # sandbox.py, judge.py, metrics.py
@@ -26,6 +28,7 @@ ToolMaze/
 │   ├── configs/           # YAML configs
 │   ├── scripts/           # run_eval.py, find_failed_inferences.py
 │   └── results/           # Output directory (auto-populated)
+├── download_data.py       # Downloads the dataset from Hugging Face into data/
 ├── run_api_eval.py        # Single-model API-based runner
 ├── run_batch_api_eval.py  # Multi-model concurrent runner with retry loop
 └── requirements.txt
@@ -36,14 +39,24 @@ ToolMaze/
 ### 1. Install dependencies
 
 ```bash
+git clone https://github.com/Zhudongsheng75/ToolMaze.git
+cd ToolMaze
 conda create -n toolmaze python=3.10 -y
 conda activate toolmaze
 pip install -r requirements.txt
 ```
 
-### 2. Configure API credentials
+### 2. Download dataset
 
-Edit `evaluation/configs/openai_eval_config_c1.yaml`:
+The dataset is hosted on [Hugging Face](https://huggingface.co/datasets/dongsheng/ToolMaze). Download it into `data`:
+
+```bash
+python download_data.py
+```
+
+### 3. Configure API credentials
+
+Edit `evaluation/configs/openai_eval_config_c1.yaml`. Values of the form `${VAR}` are read from environment variables.
 
 ```yaml
 agent:
@@ -61,10 +74,6 @@ judge:
 ```bash
 export OPENAI_API_KEY="your-key"
 ```
-
-### 3. Download dataset
-
-You can download the dataset from [this link](https://huggingface.co/datasets/dongsheng/ToolMaze) and unzip it into `data`.
 
 ### 4. Run evaluation
 
@@ -129,26 +138,29 @@ TSR_mode = Count(Pass runs in mode) / Total runs in mode
 **PRR (Perturbation Recovery Rate)**
 
 ```
-PRR_mode = Count(Hit and recover in mode) / Count(Hit in mode)
+PRR_mode = Count(Resolved hits in mode) / Count(Hits in mode)
 ```
 
-`Hit` = the run actually touched a perturbed tool call
+A hit is the first call to a perturbed tool in a run
 (`metadata.perturbation_status == "perturbed"` in the saved trace).
+A C4 run can hit several perturbed tools, and each hit is scored separately.
+A hit is resolved when the agent retries a transient fault (P1/P3), switches
+to an alternative path (C2–C4), or aborts gracefully (C1 under P2/P4).
 
 **RC (Recovery Cost)**
 
 ```
-For each run r in mode:
-  RC_r = 0,                                   if r does not hit the perturbation
-  RC_r = 1,                                   if r hits but fails to recover
-  RC_r = 1 - C_oracle(r) / max(C_act, C_oracle), if r hits and recovers
+For each run r in mode that hits a perturbation:
+  RC_r = 1,                                       if r fails the task
+  RC_r = 1 - C_oracle(r) / max(C_act, C_oracle),  if r passes the task
 
-RC_mode = mean(RC_r over runs in mode)
+RC_mode = mean(RC_r over runs in mode that hit a perturbation)
 ```
 
-- `C_act` — number of tool-call results from the first perturbed hit to end of run.
-- `C_oracle` — minimum recovery suffix cost derived from the task structure.
-- `RC ∈ [0, 1]`. No-hit runs contribute 0, hit-and-fail runs contribute 1.
+- `C_act` — number of tool calls from the first perturbed response to the end of the run.
+- `C_oracle` — minimum number of tool calls needed from the first perturbed response,
+  along the shortest remaining valid path (1 for C1 under P2/P4, where the agent should stop).
+- Runs that never hit a perturbation are excluded from RC, as in PRR. `RC ∈ [0, 1]`, lower is better.
 
 ## How Perturbation Injection Works
 
